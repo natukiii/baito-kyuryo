@@ -489,19 +489,26 @@ function paysBetween(a,b,onlySet){
   for(const j of st.jobs){if(onlySet&&!hasPay(j))continue;
     if(isDay(j)){/* 日払い：働いた日ごとに受け取る */
       const by={};for(const s of st.shifts)if(s.jobId===j.id&&s.date>=a&&s.date<=b)(by[s.date]=by[s.date]||[]).push(s);
-      for(const d in by){let pay=0;for(const s of by[d])pay+=calc(s).pay;const t=+j.trans||0,x=pd(d);out.push({j,date:d,y:x.getFullYear(),m:x.getMonth(),day:true,r:{pay,trans:t,total:pay+t}})}
+      for(const d in by){const r={a:d,b:d,days:1,work:0,night:0,base:0,prem:0,pay:0,wages:new Set()};for(const s of by[d]){const c=calc(s);r.work+=c.work;r.night+=c.night;r.base+=c.base;r.prem+=c.prem;r.pay+=c.pay;r.wages.add(c.wage)}r.trans=+j.trans||0;r.total=r.pay+r.trans;const x=pd(d);out.push({j,date:d,y:x.getFullYear(),m:x.getMonth(),day:true,r})}
       continue}
     for(let k=-4;k<=14;k++){const t=new Date(da.getFullYear(),da.getMonth()+k,1),y=t.getFullYear(),m=t.getMonth();
       const p=recvDate(j,y,m);if(p>=a&&p<=b){const r=jobMonth(j,y,m);out.push({j,date:p,y,m,r})}}}
   return out.sort((x,z)=>x.date.localeCompare(z.date));
 }
+/* その月に入る給料（給料日がその月のもの）。給料日未設定のバイト先は締め日で数える */
+function monthRecv(y,m){
+  const ps=paysBetween(ds(new Date(y,m,1)),ds(new Date(y,m+1,0))),by={};let p=0,t=0;
+  for(const x of ps){if(!x.r.total&&!x.r.work)continue;const b=by[x.j.id]=by[x.j.id]||{j:x.j,items:[],pay:0,trans:0,total:0};b.items.push(x);b.pay+=x.r.pay;b.trans+=x.r.trans;b.total+=x.r.total;p+=x.r.pay;t+=x.r.trans}
+  let w=0;for(const s of st.shifts)if(s.date.slice(0,7)===y+'-'+pad(m+1))w+=calc(s).work;
+  return{by,p,t,all:p+t,w};
+}
 function monthSum(y,m){let p=0,t=0,w=0;for(const j of st.jobs){const r=jobMonth(j,y,m);p+=r.pay;t+=r.trans;w+=r.work}return{p,t,w,all:p+t}}
 
 /* ---------- カレンダー ---------- */
 function renderStrip(){
-  const s=monthSum(cy,cm);
+  const s=monthRecv(cy,cm);
   $('#sPay').textContent=Math.round(s.all).toLocaleString('ja-JP');$('#sHr').textContent=hh(s.w);
-  $('#hcL').textContent=(cm+1)+'月の給料見込み（交通費込み）';
+  $('#hcL').textContent=(cm+1)+'月に入る給料（交通費込み）';
   const g=+st.target||0;
   $('#sGoal').innerHTML=g?'<div class="gl"><i style="width:'+Math.min(100,s.all/g*100)+'%"></i></div><div class="gt"><span>目標 '+yen(g)+'</span><span>'+(s.all>=g?'達成！':'あと '+yen(g-s.all))+'</span></div>':'';
   const t0=ds(new Date()),nx=paysBetween(t0,ds(new Date(now.getFullYear(),now.getMonth()+3,0)),true)[0];
@@ -539,16 +546,24 @@ function renderPay(){
   if(pmode==='m')renderPayM();else renderPayY();
 }
 function renderPayM(){
-  const s=monthSum(cy,cm),g=+st.target||0;
-  let h='<div class="hero"><small>'+(cm+1)+'月締めの給料（見込み）</small><div class="big n">'+Math.round(s.all).toLocaleString('ja-JP')+'<span>円</span></div><small>給与 '+yen(s.p)+'　交通費 '+yen(s.t)+'　勤務 '+hm(s.w)+'</small>';
+  const s=monthRecv(cy,cm),g=+st.target||0;
+  let h='<div class="hero"><small>'+(cm+1)+'月に入る給料（見込み）</small><div class="big n">'+Math.round(s.all).toLocaleString('ja-JP')+'<span>円</span></div><small>給与 '+yen(s.p)+'　交通費 '+yen(s.t)+'</small>';
   if(g){const pc=Math.min(100,s.all/g*100);h+='<div class="gl"><i style="width:'+pc+'%"></i></div><div class="gt"><span>目標 '+yen(g)+'</span><span>'+(s.all>=g?'達成！':'あと '+yen(g-s.all))+'</span></div>'}
   h+='</div>';
   if(!st.jobs.length)h+='<div class="list"><div class="row">「設定」からバイト先を追加してください</div></div>';
-  else{h+='<div class="list"><h3>バイト先ごと（タップで明細）</h3>';
-    for(const j of st.jobs){const r=jobMonth(j,cy,cm),rd=recvDate(j,cy,cm),ws=[...r.wages];
-      h+='<button class="row" data-j="'+esc(j.id)+'"><span class="dot" style="background:'+esc(j.color)+'"></span><span class="tx">'+esc(j.name)+'<small>'+(isDay(j)?'日払い':hasPay(j)?md(rd)+' 支給':'給料日 未設定')+'・'+r.days+'日・'+hm(r.work)+'</small></span><span class="am">'+yen(r.total)+'</span><span class="chev">'+(open===j.id?'▴':'▾')+'</span></button>';
-      if(open===j.id)h+='<div class="det n"><span>期間</span><span>'+md(r.a)+'〜'+md(r.b)+(isDay(j)?'（日払い）':'')+'</span><span>時給</span><span>'+(ws.length?ws.sort((a,b)=>a-b).map(yen).join(' / '):yen(wageAt(j,r.b)))+'</span><span>基本給</span><span>'+yen(r.base)+'</span>'+(j.night!==false?'<span>深夜手当（'+hm(r.night)+'）</span><span>'+yen(r.prem)+'</span>':'')+'<span>交通費（'+r.days+'日）</span><span>'+yen(r.trans)+'</span><span class="tot">合計</span><span class="tot">'+yen(r.total)+'</span></div>';
-    }h+='</div>'}
+  else{
+    const list=Object.values(s.by);
+    h+='<div class="list"><h3>'+(cm+1)+'月に入るもの（タップで明細）</h3>';
+    if(!list.length)h+='<div class="row mute">この月に入る給料はまだありません</div>';
+    for(const b of list){const j=b.j,it=b.items;
+      const sub=isDay(j)?'日払い '+it.length+'回':it.map(x=>md(x.date)+' 支給（'+md(x.r.a)+'〜'+md(x.r.b)+'分）').join('・');
+      h+='<button class="row" data-j="'+esc(j.id)+'"><span class="dot" style="background:'+esc(j.color)+'"></span><span class="tx">'+esc(j.name)+'<small>'+sub+'</small></span><span class="am">'+yen(b.total)+'</span><span class="chev">'+(open===j.id?'▴':'▾')+'</span></button>';
+      if(open===j.id)for(const x of it){const r=x.r,ws=[...r.wages];
+        h+='<div class="det n"><span>'+(x.day?'勤務日':'働いた期間')+'</span><span>'+(x.day?md(r.a):md(r.a)+'〜'+md(r.b))+'</span><span>受け取る日</span><span>'+md(x.date)+'</span><span>勤務</span><span>'+r.days+'日・'+hm(r.work)+'</span><span>時給</span><span>'+(ws.length?ws.sort((a,c)=>a-c).map(yen).join(' / '):'−')+'</span><span>基本給</span><span>'+yen(r.base)+'</span>'+(j.night!==false?'<span>深夜手当（'+hm(r.night)+'）</span><span>'+yen(r.prem)+'</span>':'')+'<span>交通費</span><span>'+yen(r.trans)+'</span><span class="tot">合計</span><span class="tot">'+yen(r.total)+'</span></div>'}
+    }
+    const unset=st.jobs.filter(j=>!hasPay(j));
+    if(unset.length)h+='<div class="row mute" style="font-size:13px">'+unset.map(j=>esc(j.name)).join('・')+' は給料日が未設定なので、締め日の月に入れています</div>';
+    h+='</div>'}
   $('#payMonth').innerHTML=h;
 }
 function yearData(y){
