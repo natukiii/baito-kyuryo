@@ -274,6 +274,22 @@ dialog::backdrop{background:#0007}
   </form>
 </dialog>
 
+<dialog id="acDlg">
+  <form id="acF">
+    <div class="dh"><button type="button" class="x" id="acX">キャンセル</button><h2 style="text-align:center">実際にもらった金額</h2><button class="sv" type="submit">保存</button></div>
+    <div class="db">
+      <label for="acJob">バイト先</label><select id="acJob"></select>
+      <label for="acDate">受け取った日</label><input id="acDate" type="date" required>
+      <label for="acAmt">実際にもらった金額（円）</label><input id="acAmt" type="number" inputmode="numeric" min="0" required placeholder="振り込まれた額・手渡しの額">
+      <label for="acGross">額面（円・任意）</label><input id="acGross" type="number" inputmode="numeric" min="0" placeholder="給与明細の「総支給額」">
+      <label for="acMemo">メモ</label><input id="acMemo" type="text" placeholder="任意（例：所得税が引かれていた）">
+      <div class="pv" id="acPv"></div>
+      <p class="note">額面を入れると、扶養ラインの計算は額面で数えます。空欄なら見込みの給与（交通費を除く）で数えます。</p>
+      <div class="bs"><button type="button" class="btn d" id="acDel">この実績を消す</button></div>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="mgDlg">
   <div class="dh"><button type="button" class="x" id="mgX">キャンセル</button><h2 style="text-align:center">取り込み先を選ぶ</h2><button class="sv" id="mgGo">取り込む</button></div>
   <div class="db"><p class="note">取り込むシフトを、どのバイト先に入れるか選んでください。</p><div id="mgB"></div></div>
@@ -379,7 +395,7 @@ dialog{border-radius:28px 28px 0 0}
 <script>
 {
 const KEY='baito-kyuryo-v1';
-const APP_VER='2026-12-14e';
+const APP_VER='2026-12-15a';
 const DEF_URL='https://script.google.com/macros/s/AKfycbyENRLM6UQVTqezQZQQJe_Awjr9GrLOrBAZELJfsA2-lBzpykK2YkbNSltV1D21D2CO/exec';
 const COLORS=['#ff6b4a','#f5a623','#2bb673','#2d9cdb','#9b51e0','#e5484d','#5f6b7a'];
 const $=s=>document.querySelector(s);
@@ -399,6 +415,7 @@ const hh=m=>(Math.round(m/6)/10)+'h';
 function norm(o){
   if(!o||!Array.isArray(o.jobs))o={jobs:[],shifts:[],target:0,fuyou:0};
   if(!Array.isArray(o.shifts))o.shifts=[];
+  if(!Array.isArray(o.actuals))o.actuals=[];
   for(const j of o.jobs){
     if(!Array.isArray(j.wages))j.wages=[{from:'',wage:+j.wage||0}];
     if(!Array.isArray(j.tpls))j.tpls=j.defS?[{id:uid(),s:j.defS,e:j.defE||j.defS,b:+j.defB||0}]:[];
@@ -509,12 +526,23 @@ function paysBetween(a,b,onlySet){
       const p=recvDate(j,y,m);if(p>=a&&p<=b){const r=jobMonth(j,y,m);out.push({j,date:p,y,m,r})}}}
   return out.sort((x,z)=>x.date.localeCompare(z.date));
 }
+/* 実績：実際にもらった金額（バイト先＋受け取った日で1件） */
+const actOf=(jid,d)=>st.actuals.find(a=>a.jobId===jid&&a.date===d);
+const has=v=>v!==undefined&&v!==null&&v!=='';
+/* 期間内に受け取る給料。見込みと実績を並べる */
+function incomes(a,b,onlySet){
+  const out=[],used=new Set();
+  for(const x of paysBetween(a,b,onlySet)){const act=actOf(x.j.id,x.date);if(!x.r.total&&!x.r.work&&!act)continue;if(act)used.add(act.id);out.push({...x,act})}
+  for(const ac of st.actuals){if(used.has(ac.id)||ac.date<a||ac.date>b)continue;const j=job(ac.jobId);if(!j)continue;const d=pd(ac.date);out.push({j,date:ac.date,y:d.getFullYear(),m:d.getMonth(),r:null,act:ac,extra:true})}
+  for(const x of out){x.est=x.r?x.r.total:0;x.amt=x.act?+x.act.amount||0:x.est;x.tax=x.act&&has(x.act.gross)?+x.act.gross:(x.r?x.r.pay:x.amt)}
+  return out.sort((p,q)=>p.date.localeCompare(q.date));
+}
 /* その月に入る給料（給料日がその月のもの）。給料日未設定のバイト先は締め日で数える */
 function monthRecv(y,m){
-  const ps=paysBetween(ds(new Date(y,m,1)),ds(new Date(y,m+1,0))),by={};let p=0,t=0;
-  for(const x of ps){if(!x.r.total&&!x.r.work)continue;const b=by[x.j.id]=by[x.j.id]||{j:x.j,items:[],pay:0,trans:0,total:0};b.items.push(x);b.pay+=x.r.pay;b.trans+=x.r.trans;b.total+=x.r.total;p+=x.r.pay;t+=x.r.trans}
+  const it=incomes(ds(new Date(y,m,1)),ds(new Date(y,m+1,0))),by={};let all=0,est=0,act=0,n=0,dif=0;
+  for(const x of it){const b=by[x.j.id]=by[x.j.id]||{j:x.j,items:[],amt:0,est:0};b.items.push(x);b.amt+=x.amt;b.est+=x.est;all+=x.amt;est+=x.est;if(x.act){act++;if(x.r)dif+=x.amt-x.est}n++}
   let w=0;for(const s of st.shifts)if(s.date.slice(0,7)===y+'-'+pad(m+1))w+=calc(s).work;
-  return{by,p,t,all:p+t,w};
+  return{by,all,est,act,n,w,dif};
 }
 function monthSum(y,m){let p=0,t=0,w=0;for(const j of st.jobs){const r=jobMonth(j,y,m);p+=r.pay;t+=r.trans;w+=r.work}return{p,t,w,all:p+t}}
 
@@ -546,7 +574,7 @@ function renderCal(){
 function renderDay(){
   const d=pd(sel),list=st.shifts.filter(s=>s.date===sel).sort((a,b)=>a.start.localeCompare(b.start));
   let h='<h2><span>'+(d.getMonth()+1)+'月'+d.getDate()+'日（'+W[d.getDay()]+'）</span><button class="btn p" id="dAdd" style="min-height:38px">＋ シフト</button></h2>';
-  for(const p of paysBetween(sel,sel,true))h+='<div class="it"><span class="bar" style="background:'+esc(p.j.color)+'"></span><span class="tx">'+esc(p.j.name)+' の給料日<small>'+(p.day?'日払い':(p.m+1)+'月締め分')+'・交通費込み</small></span><span class="am">'+yen(p.r.total)+'</span></div>';
+  for(const p of incomes(sel,sel,true))h+='<button class="it" data-ac="'+esc(p.j.id)+'|'+esc(p.date)+'"><span class="bar" style="background:'+esc(p.j.color)+'"></span><span class="tx">'+esc(p.j.name)+(p.act?' 受け取り済み':' の給料日')+'<small>'+(p.r?(p.day?'日払い':(p.m+1)+'月締め分'):'手入力の収入')+(p.act?'・見込み '+yen(p.est):'・タップで実際の金額を入力')+'</small></span><span class="am">'+yen(p.amt)+'</span></button>';
   for(const s of list){const j=job(s.jobId),c=calc(s);
     h+='<button class="it" data-id="'+esc(s.id)+'"><span class="bar" style="background:'+esc(j?j.color:'#999')+'"></span><span class="tx"><b>'+esc(s.start)+' 〜 '+esc(s.end)+'</b>　'+esc(j?j.name:'（削除済み）')+'<small>実働'+hm(c.work)+(c.night?'・深夜'+hm(c.night):'')+(s.brk?'・休憩'+esc(s.brk)+'分':'')+'・時給'+yen(c.wage)+(s.memo?'・'+esc(s.memo):'')+'</small></span><span class="am">'+yen(c.pay)+'</span></button>'}
   if(!list.length)h+='<div class="none">シフトはありません。上の「＋ シフト」から追加できます。</div>';
@@ -560,43 +588,53 @@ function renderPay(){
   if(pmode==='m')renderPayM();else renderPayY();
 }
 function renderPayM(){
-  const s=monthRecv(cy,cm),g=+st.target||0;
-  let h='<div class="hero"><small>'+(cm+1)+'月に入る給料（見込み）</small><div class="big n">'+Math.round(s.all).toLocaleString('ja-JP')+'<span>円</span></div><small>給与 '+yen(s.p)+'　交通費 '+yen(s.t)+'</small>';
+  const s=monthRecv(cy,cm),g=+st.target||0,diff=s.dif;
+  let h='<div class="hero"><small>'+(cm+1)+'月に入る給料'+(s.act?(s.act===s.n?'（実績）':'（実績＋見込み）'):'（見込み）')+'</small><div class="big n">'+Math.round(s.all).toLocaleString('ja-JP')+'<span>円</span></div><small>見込み '+yen(s.est)+(s.act?'　入力済みの分の差 '+(diff>=0?'+':'−')+yen(Math.abs(diff)):'')+'　実績入力 '+s.act+'/'+s.n+'件</small>';
   if(g){const pc=Math.min(100,s.all/g*100);h+='<div class="gl"><i style="width:'+pc+'%"></i></div><div class="gt"><span>目標 '+yen(g)+'</span><span>'+(s.all>=g?'達成！':'あと '+yen(g-s.all))+'</span></div>'}
   h+='</div>';
   if(!st.jobs.length)h+='<div class="list"><div class="row">「設定」からバイト先を追加してください</div></div>';
   else{
     const list=Object.values(s.by);
-    h+='<div class="list"><h3>'+(cm+1)+'月に入るもの（タップで明細）</h3>';
+    h+='<div class="list"><h3>'+(cm+1)+'月に入るもの（タップで明細・実績入力）</h3>';
     if(!list.length)h+='<div class="row mute">この月に入る給料はまだありません</div>';
-    for(const b of list){const j=b.j,it=b.items;
-      const sub=isDay(j)?'日払い '+it.length+'回':it.map(x=>md(x.date)+' 支給（'+md(x.r.a)+'〜'+md(x.r.b)+'分）').join('・');
-      h+='<button class="row" data-j="'+esc(j.id)+'"><span class="dot" style="background:'+esc(j.color)+'"></span><span class="tx">'+esc(j.name)+'<small>'+sub+'</small></span><span class="am">'+yen(b.total)+'</span><span class="chev">'+(open===j.id?'▴':'▾')+'</span></button>';
-      if(open===j.id)for(const x of it){const r=x.r,ws=[...r.wages];
-        h+='<div class="det n"><span>'+(x.day?'勤務日':'働いた期間')+'</span><span>'+(x.day?md(r.a):md(r.a)+'〜'+md(r.b))+'</span><span>受け取る日</span><span>'+md(x.date)+'</span><span>勤務</span><span>'+r.days+'日・'+hm(r.work)+'</span><span>時給</span><span>'+(ws.length?ws.sort((a,c)=>a-c).map(yen).join(' / '):'−')+'</span><span>基本給</span><span>'+yen(r.base)+'</span>'+(j.night!==false?'<span>深夜手当（'+hm(r.night)+'）</span><span>'+yen(r.prem)+'</span>':'')+'<span>交通費</span><span>'+yen(r.trans)+'</span><span class="tot">合計</span><span class="tot">'+yen(r.total)+'</span></div>'}
+    for(const b of list){const j=b.j,it=b.items,done=it.filter(x=>x.act).length;
+      const sub=(isDay(j)?'日払い '+it.length+'回':it.map(x=>md(x.date)+(x.r&&!x.day?'（'+md(x.r.a)+'〜'+md(x.r.b)+'分）':'')).join('・'))+(done?'・実績 '+done+'/'+it.length:'');
+      h+='<button class="row" data-j="'+esc(j.id)+'"><span class="dot" style="background:'+esc(j.color)+'"></span><span class="tx">'+esc(j.name)+'<small>'+sub+'</small></span><span class="am">'+yen(b.amt)+(done&&b.amt!==b.est?'<small style="display:block;font-size:11px;color:var(--mute);font-weight:500;text-align:right">見込み '+yen(b.est)+'</small>':'')+'</span><span class="chev">'+(open===j.id?'▴':'▾')+'</span></button>';
+      if(open===j.id)for(const x of it){const r=x.r,ws=r?[...r.wages]:[];
+        h+='<div class="det n"><span>受け取る日</span><span>'+md(x.date)+'</span>';
+        if(r)h+='<span>'+(x.day?'勤務日':'働いた期間')+'</span><span>'+(x.day?md(r.a):md(r.a)+'〜'+md(r.b))+'</span><span>勤務</span><span>'+r.days+'日・'+hm(r.work)+'</span><span>時給</span><span>'+(ws.length?ws.sort((a,c)=>a-c).map(yen).join(' / '):'−')+'</span><span>基本給</span><span>'+yen(r.base)+'</span>'+(j.night!==false?'<span>深夜手当（'+hm(r.night)+'）</span><span>'+yen(r.prem)+'</span>':'')+'<span>交通費</span><span>'+yen(r.trans)+'</span><span class="tot">見込み</span><span class="tot">'+yen(r.total)+'</span>';
+        else h+='<span>見込み</span><span>なし（手入力の収入）</span>';
+        if(x.act){const d=x.amt-x.est;h+='<span class="tot" style="color:var(--acc)">実際にもらった額</span><span class="tot" style="color:var(--acc)">'+yen(x.amt)+'</span>'+(r?'<span>見込みとの差</span><span>'+(d>=0?'+':'−')+yen(Math.abs(d))+'</span>':'')+(has(x.act.gross)?'<span>額面</span><span>'+yen(x.act.gross)+'</span>':'')+(x.act.memo?'<span>メモ</span><span>'+esc(x.act.memo)+'</span>':'')}
+        h+='<span></span><span><button class="btn p" style="min-height:36px;margin-top:4px" data-ac="'+esc(j.id)+'|'+esc(x.date)+'">'+(x.act?'実績を直す':'実際の金額を入力')+'</button></span></div>'}
     }
     const unset=st.jobs.filter(j=>!hasPay(j));
     if(unset.length)h+='<div class="row mute" style="font-size:13px">'+unset.map(j=>esc(j.name)).join('・')+' は給料日が未設定なので、締め日の月に入れています</div>';
+    h+='<button class="row" id="acNew" style="color:var(--acc);font-weight:700">＋ 見込みにない収入を入れる</button>';
     h+='</div>'}
   $('#payMonth').innerHTML=h;
 }
 function yearData(y){
-  const m=Array.from({length:12},()=>({by:{},sum:0,taxable:0}));
-  for(const p of paysBetween(y+'-01-01',y+'-12-31')){const i=pd(p.date).getMonth();m[i].by[p.j.id]=(m[i].by[p.j.id]||0)+p.r.total;m[i].sum+=p.r.total;m[i].taxable+=p.r.pay}
+  const m=Array.from({length:12},()=>({by:{},sum:0,est:0,taxable:0,act:0,n:0,dif:0}));
+  for(const x of incomes(y+'-01-01',y+'-12-31')){const i=pd(x.date).getMonth(),o=m[i];o.by[x.j.id]=(o.by[x.j.id]||0)+x.amt;o.sum+=x.amt;o.est+=x.est;o.taxable+=x.tax;o.n++;if(x.act){o.act++;if(x.r)o.dif+=x.amt-x.est}}
   return m;
 }
 function renderPayY(){
-  const m=yearData(cy),tot=m.reduce((a,x)=>a+x.sum,0),tax=m.reduce((a,x)=>a+x.taxable,0),mx=Math.max(1,...m.map(x=>x.sum)),f=+st.fuyou||0;
-  let h='<div class="hero"><small>'+cy+'年に受け取る給料（交通費込み）</small><div class="big n">'+Math.round(tot).toLocaleString('ja-JP')+'<span>円</span></div>';
-  if(f){const pc=Math.min(100,tax/f*100);h+='<div class="gl'+(tax>f?' over':'')+'"><i style="width:'+pc+'%"></i></div><div class="gt"><span>扶養ライン '+yen(f)+'（交通費除く '+yen(tax)+'）</span><span>'+(tax>f?yen(tax-f)+' 超過':'あと '+yen(f-tax))+'</span></div>';
-    const left=11-now.getMonth();if(cy===now.getFullYear()&&tax<f&&left>0)h+='<p class="note">来月以降の'+left+'か月で割ると、1か月あたり約 '+yen((f-tax)/left)+' までです。</p>'}
+  const m=yearData(cy),tot=m.reduce((a,x)=>a+x.sum,0),est=m.reduce((a,x)=>a+x.est,0),tax=m.reduce((a,x)=>a+x.taxable,0),na=m.reduce((a,x)=>a+x.act,0),nn=m.reduce((a,x)=>a+x.n,0),mx=Math.max(1,...m.map(x=>x.sum)),f=+st.fuyou||0;
+  let h='<div class="hero"><small>'+cy+'年に受け取る給料（実績があるものは実際の額）</small><div class="big n">'+Math.round(tot).toLocaleString('ja-JP')+'<span>円</span></div><small>見込みだけで計算すると '+yen(est)+'　実績入力 '+na+'/'+nn+'件</small>';
+  if(f){const pc=Math.min(100,tax/f*100);h+='<div class="gl'+(tax>f?' over':'')+'"><i style="width:'+pc+'%"></i></div><div class="gt"><span>扶養ライン '+yen(f)+'（対象 '+yen(tax)+'）</span><span>'+(tax>f?yen(tax-f)+' 超過':'あと '+yen(f-tax))+'</span></div>';
+    const left=11-now.getMonth();if(cy===now.getFullYear()&&tax<f&&left>0)h+='<p class="note">来月以降の'+left+'か月で割ると、1か月あたり約 '+yen((f-tax)/left)+' までです。</p>';
+    h+='<p class="note">扶養の計算は、額面を入れた分は額面、それ以外は見込みの給与（交通費を除く）で数えています。</p>'}
   else h+='<p class="note">「設定」で扶養ラインを入れると、あといくら働けるかが出ます。</p>';
   h+='</div><div class="list"><h3>月ごとの受取額（給料日の月）</h3><div class="chart">';
   m.forEach((x,i)=>{h+='<button data-m="'+i+'" aria-pressed="'+(i===selM)+'" aria-label="'+(i+1)+'月">'+st.jobs.filter(j=>x.by[j.id]).map(j=>'<i style="height:'+(x.by[j.id]/mx*100)+'%;background:'+esc(j.color)+'"></i>').join('')+'</button>'});
   h+='</div><div class="cl">'+m.map((_,i)=>'<span>'+(i+1)+'</span>').join('')+'</div>';
   const x=m[selM];
-  h+='<div class="row" style="border-top:1px solid var(--line)"><span class="tx"><b>'+(selM+1)+'月の受取</b></span><span class="am">'+yen(x.sum)+'</span></div>';
+  h+='<div class="row" style="border-top:1px solid var(--line)"><span class="tx"><b>'+(selM+1)+'月の受取</b><small>見込み '+yen(x.est)+'・実績 '+x.act+'/'+x.n+'件</small></span><span class="am">'+yen(x.sum)+'</span></div>';
   for(const j of st.jobs)if(x.by[j.id])h+='<div class="row"><span class="dot" style="background:'+esc(j.color)+'"></span><span class="tx">'+esc(j.name)+'</span><span class="am" style="font-weight:500">'+yen(x.by[j.id])+'</span></div>';
+  h+='</div><div class="list"><h3>実績と見込みの比較</h3>';
+  let any=false;
+  m.forEach((x,i)=>{if(!x.n)return;any=true;const d=x.dif;h+='<div class="row"><span class="tx">'+(i+1)+'月<small>実績 '+x.act+'/'+x.n+'件</small></span><span class="n" style="text-align:right;font-size:14px">見込み '+yen(x.est)+'<br><b style="color:var(--acc);font-size:16px">'+yen(x.sum)+'</b>'+(x.act?'<br><small class="mute">入力済みの分の差 '+(d>=0?'+':'−')+yen(Math.abs(d))+'</small>':'')+'</span></div>'});
+  if(!any)h+='<div class="row mute">この年の給料はまだありません</div>';
   h+='</div>';
   $('#payYear').innerHTML=h;
 }
@@ -647,13 +685,13 @@ $('#prev').onclick=()=>mv(-1);$('#next').onclick=()=>mv(1);
 $('#today').onclick=()=>{const t=new Date();cy=t.getFullYear();cm=t.getMonth();sel=ds(t);selM=cm;render()};
 $('#addTop').onclick=()=>openAdd(sel);
 $('#pm').onclick=()=>{pmode='m';render()};$('#py').onclick=()=>{pmode='y';render()};
-$('#payMonth').onclick=e=>{const r=e.target.closest('.row[data-j]');if(r){open=open===r.dataset.j?null:r.dataset.j;renderPayM()}};
+$('#payMonth').onclick=e=>{const ac=e.target.closest('[data-ac]');if(ac)return openAct(...ac.dataset.ac.split('|'));if(e.target.closest('#acNew'))return openAct(null,ds(new Date(cy,cm,Math.min(new Date().getDate(),new Date(cy,cm+1,0).getDate()))));const r=e.target.closest('.row[data-j]');if(r){open=open===r.dataset.j?null:r.dataset.j;renderPayM()}};
 $('#payYear').onclick=e=>{const b=e.target.closest('[data-m]');if(b){selM=+b.dataset.m;renderPayY()}};
 
 $('#grid').onclick=e=>{const b=e.target.closest('.c');if(!b)return;
   if(b.dataset.d===sel){openAdd(sel);return}
   sel=b.dataset.d;const d=pd(sel);if(d.getMonth()!==cm||d.getFullYear()!==cy){cy=d.getFullYear();cm=d.getMonth();renderStrip()}renderCal()};
-$('#dp').onclick=e=>{if(e.target.closest('#dAdd'))return openAdd(sel);const r=e.target.closest('.it[data-id]');if(r)openShift(r.dataset.id)};
+$('#dp').onclick=e=>{if(e.target.closest('#dAdd'))return openAdd(sel);const ac=e.target.closest('[data-ac]');if(ac)return openAct(...ac.dataset.ac.split('|'));const r=e.target.closest('.it[data-id]');if(r)openShift(r.dataset.id)};
 
 /* シフト追加シート（テンプレートからワンタップ） */
 function openAdd(date){
@@ -737,13 +775,39 @@ $('#jbF').onsubmit=e=>{e.preventDefault();
   snap(jobId?'バイト先を更新しました':'バイト先を追加しました');
   if(jobId)Object.assign(job(jobId),o);else st.jobs.push({id:uid(),...o});
   save();$('#jbDlg').close();render()};
-$('#jDel').onclick=()=>{const n=st.shifts.filter(s=>s.jobId===jobId).length;snap('バイト先とシフト'+n+'件を削除');st.jobs=st.jobs.filter(x=>x.id!==jobId);st.shifts=st.shifts.filter(s=>s.jobId!==jobId);save();$('#jbDlg').close();render()};
+$('#jDel').onclick=()=>{const n=st.shifts.filter(s=>s.jobId===jobId).length;snap('バイト先とシフト'+n+'件を削除');st.jobs=st.jobs.filter(x=>x.id!==jobId);st.shifts=st.shifts.filter(s=>s.jobId!==jobId);st.actuals=st.actuals.filter(x=>x.jobId!==jobId);save();$('#jbDlg').close();render()};
 
 /* 目標・扶養・バックアップ */
 $('#target').onchange=()=>{st.target=Math.max(0,+$('#target').value||0);save()};
 $('#fuyouIn').onchange=()=>{st.fuyou=Math.max(0,+$('#fuyouIn').value||0);save()};
 $('#fpre').onclick=e=>{const b=e.target.closest('button');if(b){st.fuyou=+b.dataset.f;$('#fuyouIn').value=st.fuyou;save()}};
 $('#bkCopy').onclick=async()=>{$('#bk').value=JSON.stringify(st);try{await navigator.clipboard.writeText($('#bk').value);$('#bkMsg').textContent='コピーしました。メモアプリなどに貼って保管してください。'}catch(e){$('#bk').select();$('#bkMsg').textContent='自動でコピーできなかったので、枠を長押ししてコピーしてください。'}};
+/* 実績の入力 */
+let acEst=null,acId=null;
+function openAct(jid,date){
+  $('#acJob').innerHTML=st.jobs.map(j=>'<option value="'+esc(j.id)+'">'+esc(j.name)+'</option>').join('');
+  $('#acJob').value=jid||st.jobs[0].id;$('#acDate').value=date;acRefresh(true);$('#acDlg').showModal();
+}
+function acRefresh(fill){
+  const jid=$('#acJob').value,d=$('#acDate').value,a=actOf(jid,d),x=incomes(d,d).find(i=>i.j.id===jid&&i.r);
+  acEst=x?x.est:null;acId=a?a.id:null;
+  if(fill){$('#acAmt').value=a?a.amount:'';$('#acGross').value=a&&has(a.gross)?a.gross:'';$('#acMemo').value=a?a.memo||'':''}
+  $('#acDel').hidden=!a;acPv();
+}
+function acPv(){
+  const v=$('#acAmt').value;
+  $('#acPv').innerHTML=acEst===null?'この日に見込みの給料はありません（手入力の収入として保存します）':'見込み <b class="n">'+yen(acEst)+'</b>'+(v!==''?'<br>見込みとの差 '+((+v-acEst)>=0?'+':'−')+yen(Math.abs(+v-acEst)):'');
+}
+$('#acJob').onchange=()=>acRefresh(true);$('#acDate').onchange=()=>acRefresh(true);$('#acAmt').oninput=acPv;
+$('#acX').onclick=()=>$('#acDlg').close();
+$('#acF').onsubmit=e=>{e.preventDefault();
+  const o={jobId:$('#acJob').value,date:$('#acDate').value,amount:Math.max(0,+$('#acAmt').value||0),gross:$('#acGross').value===''?'':Math.max(0,+$('#acGross').value),memo:$('#acMemo').value.trim()};
+  if(!o.date||$('#acAmt').value==='')return;
+  snap('実際の金額を保存しました');
+  const ex=st.actuals.find(a=>a.id===acId);if(ex)Object.assign(ex,o);else st.actuals.push({id:uid(),...o});
+  save();$('#acDlg').close();render()};
+$('#acDel').onclick=()=>{snap('実績を消しました');st.actuals=st.actuals.filter(a=>a.id!==acId);save();$('#acDlg').close();render()};
+
 let mg=null;
 $('#bkAdd').onclick=()=>{
   let o;try{o=JSON.parse($('#bk').value);if(!Array.isArray(o.jobs)||!Array.isArray(o.shifts))throw 0}catch(e){$('#bkMsg').textContent='読み込めませんでした。コピーした文字をそのまま貼り付けてください。';return}
