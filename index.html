@@ -192,6 +192,7 @@ textarea{width:100%;min-height:80px;background:var(--bg);border:1px solid var(--
     <div class="bs"><button class="btn" id="bkCopy">コピー</button><button class="btn p" id="bkAdd">追加で取り込む</button><button class="btn" id="bkLoad">全部置き換えて読み込む</button></div>
     <p class="note">「追加で取り込む」は、今のバイト先や設定はそのままで、シフトだけを足します（同じ日・同じ時間のシフトは重ねて入れません）。</p>
     <p class="note" id="bkMsg"></p>
+    <div id="prevBox" hidden><p class="note" id="prevT"></p><div class="bs"><button class="btn p" id="prevGo">控えのシフトを取り込む</button></div></div>
   </div>
   <div class="fm">
     <h3>アプリの更新</h3>
@@ -378,7 +379,7 @@ dialog{border-radius:28px 28px 0 0}
 <script>
 {
 const KEY='baito-kyuryo-v1';
-const APP_VER='2026-12-14d';
+const APP_VER='2026-12-14e';
 const DEF_URL='https://script.google.com/macros/s/AKfycbyENRLM6UQVTqezQZQQJe_Awjr9GrLOrBAZELJfsA2-lBzpykK2YkbNSltV1D21D2CO/exec';
 const COLORS=['#ff6b4a','#f5a623','#2bb673','#2d9cdb','#9b51e0','#e5484d','#5f6b7a'];
 const $=s=>document.querySelector(s);
@@ -414,13 +415,15 @@ const CONN='baito-kyuryo-conn';
 let conn=lsGet(CONN)||{url:'',token:'',upd:''},pushT=null,dirty=false,busy=false,sheetUrl='';
 function status(t,retry){$('#sync').hidden=!t;$('#syncT').textContent=t||'';$('#syncB').hidden=!retry}
 const save=()=>{lsSet(KEY,st);if(!conn.url)return;dirty=true;status('保存中…');clearTimeout(pushT);pushT=setTimeout(push,800)};
+/* サーバーの内容で上書きする前に、この端末の内容を控えておく */
+function keepPrev(next){try{const a=JSON.stringify(st.shifts),b=JSON.stringify(next.shifts||[]);if(st.shifts.length&&a!==b)lsSet(KEY+'-prev',{at:Date.now(),st})}catch(e){}}
 async function push(force){
   if(!conn.url||busy)return;busy=true;dirty=false;
   try{
     const r=await fetch(conn.url,{method:'POST',body:JSON.stringify({token:conn.token,state:st,base:conn.upd||'',force:!!force})});
     const o=await r.json();
     if(o.error)throw new Error(o.error);
-    if(o.conflict){conn.upd=o.updatedAt;lsSet(CONN,conn);st=norm(o.state);lsSet(KEY,st);render();status('別の端末かスプレッドシートで変更があったので、最新を読み込みました。直前の変更は反映されていません。');busy=false;return}
+    if(o.conflict){conn.upd=o.updatedAt;lsSet(CONN,conn);keepPrev(o.state);st=norm(o.state);lsSet(KEY,st);render();status('別の端末かスプレッドシートで変更があったので、最新を読み込みました。直前の変更は反映されていません。');busy=false;return}
     conn.upd=o.updatedAt;lsSet(CONN,conn);status(dirty?'保存中…':'');
     busy=false;if(dirty)push();return;
   }catch(e){dirty=true;status(e.message==='auth'?'合言葉が違います。設定を確認してください':'保存できませんでした（電波を確認）',true)}
@@ -437,7 +440,7 @@ async function pull(){
     sheetUrl=o.sheetUrl||'';
     const empty=!o.state.jobs.length&&!o.state.shifts.length;
     if(empty&&(st.jobs.length||st.shifts.length)){conn.upd=o.updatedAt||'';lsSet(CONN,conn);dirty=true;await push(true);status('この端末のデータをスプレッドシートに移しました')}
-    else{st=norm(o.state);conn.upd=o.updatedAt||'';lsSet(CONN,conn);lsSet(KEY,st);status('')}
+    else{keepPrev(o.state);st=norm(o.state);conn.upd=o.updatedAt||'';lsSet(CONN,conn);lsSet(KEY,st);status('')}
     render();return true;
   }catch(e){status(e.message==='auth'?'合言葉が違います。設定を確認してください':'読み込めませんでした。保存してあるデータを表示しています',true);return false}
 }
@@ -604,6 +607,8 @@ function renderSet(){
   $('#target').value=st.target||'';$('#fuyouIn').value=st.fuyou||'';
   $('#fpre').innerHTML=[1030000,1060000,1230000,1300000,1500000].map(v=>'<button type="button" data-f="'+v+'">'+(v/10000)+'万</button>').join('');
   $('#bk').value=JSON.stringify(st);
+  const pv0=lsGet(KEY+'-prev');$('#prevBox').hidden=!(pv0&&pv0.st&&pv0.st.shifts&&pv0.st.shifts.length);
+  if(pv0&&pv0.st)$('#prevT').textContent='同期で上書きされる前の、この端末のシフト（'+pv0.st.shifts.length+'件・'+new Date(pv0.at).toLocaleString('ja-JP')+'）が残っています。今のデータに足して取り込めます。';
   if(document.activeElement!==$('#cUrl'))$('#cUrl').value=conn.url||DEF_URL;
   if(document.activeElement!==$('#cTok'))$('#cTok').value=conn.token;
   $('#cMsg').textContent=conn.url?'接続中':'まだ接続していません。データはこの端末にだけ保存されています。';
@@ -742,12 +747,15 @@ $('#bkCopy').onclick=async()=>{$('#bk').value=JSON.stringify(st);try{await navig
 let mg=null;
 $('#bkAdd').onclick=()=>{
   let o;try{o=JSON.parse($('#bk').value);if(!Array.isArray(o.jobs)||!Array.isArray(o.shifts))throw 0}catch(e){$('#bkMsg').textContent='読み込めませんでした。コピーした文字をそのまま貼り付けてください。';return}
+  openMerge(o)};
+$('#prevGo').onclick=()=>{const p=lsGet(KEY+'-prev');if(p&&p.st)openMerge(p.st)};
+function openMerge(o){
   mg=o;const low=x=>String(x||'').toLowerCase().replace(/\s/g,'').replace(/リタリコ/g,'litalico');
   $('#mgB').innerHTML=o.jobs.map((ij,i)=>{const n=o.shifts.filter(s=>s.jobId===ij.id).length;if(!n)return'';
     const hit=st.jobs.find(j=>low(j.name)===low(ij.name))||st.jobs.find(j=>low(j.name).includes(low(ij.name))||low(ij.name).includes(low(j.name)));
     return'<label for="mg'+i+'">'+esc(ij.name)+'（'+n+'件）</label><select id="mg'+i+'" data-i="'+esc(ij.id)+'">'+st.jobs.map(j=>'<option value="'+esc(j.id)+'"'+(hit&&hit.id===j.id?' selected':'')+'>'+esc(j.name)+' に入れる</option>').join('')+'<option value="__new"'+(hit?'':' selected')+'>新しいバイト先として作る</option><option value="__skip">取り込まない</option></select>'}).join('');
   $('#mgDlg').showModal();
-};
+}
 $('#mgX').onclick=()=>$('#mgDlg').close();
 $('#mgGo').onclick=()=>{
   if(!mg)return;const map={};
