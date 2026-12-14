@@ -47,6 +47,7 @@ input,select{font-size:16px;min-height:44px;width:100%;background:var(--bg);bord
 .sync button{min-height:30px;padding:0 10px;border-radius:999px;border:1px solid var(--acc);color:var(--acc);font-weight:700;font-size:13px}
 </style>
 <div class="sync" id="sync" hidden><span id="syncT"></span><button id="syncB" hidden>再試行</button></div>
+<div class="sync" id="upd" hidden><span>新しいバージョンがあります</span><button id="updB">更新する</button></div>
 
 <style>
 .strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--card);border-bottom:1px solid var(--line)}
@@ -187,6 +188,11 @@ textarea{width:100%;min-height:80px;background:var(--bg);border:1px solid var(--
     <div class="bs"><button class="btn" id="bkCopy">コピー</button><button class="btn p" id="bkAdd">追加で取り込む</button><button class="btn" id="bkLoad">全部置き換えて読み込む</button></div>
     <p class="note">「追加で取り込む」は、今のバイト先や設定はそのままで、シフトだけを足します（同じ日・同じ時間のシフトは重ねて入れません）。</p>
     <p class="note" id="bkMsg"></p>
+  </div>
+  <div class="fm">
+    <h3>アプリの更新</h3>
+    <p class="note">バージョン <span id="verT"></span>。画面が新しくならないときは、下のボタンで最新版を読み込み直せます（データは消えません）。</p>
+    <div class="bs"><button class="btn" id="verGo">最新版に更新する</button></div>
   </div>
 </section>
 
@@ -368,6 +374,7 @@ dialog{border-radius:28px 28px 0 0}
 <script>
 {
 const KEY='baito-kyuryo-v1';
+const APP_VER='2026-12-14c';
 const DEF_URL='https://script.google.com/macros/s/AKfycbyENRLM6UQVTqezQZQQJe_Awjr9GrLOrBAZELJfsA2-lBzpykK2YkbNSltV1D21D2CO/exec';
 const COLORS=['#ff6b4a','#f5a623','#2bb673','#2d9cdb','#9b51e0','#e5484d','#5f6b7a'];
 const $=s=>document.querySelector(s);
@@ -750,7 +757,21 @@ $('#mgGo').onclick=()=>{
 $('#bkLoad').onclick=()=>{try{const o=JSON.parse($('#bk').value);if(!Array.isArray(o.jobs)||!Array.isArray(o.shifts))throw 0;snap('バックアップを読み込みました');st=norm(o);save();render();$('#bkMsg').textContent='読み込みました。'}catch(e){$('#bkMsg').textContent='読み込めませんでした。コピーした文字をそのまま貼り付けてください。'}};
 document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target===d)d.close()}));
 
+/* 新しい版が出ていたら知らせる（ホーム画面のアプリは古い画面を持ちやすいため） */
+const fresh=v=>location.replace(location.pathname+'?v='+encodeURIComponent(v||Date.now()));
+let newVer='';
+async function checkVer(){
+  try{const t=await(await fetch(location.pathname+'?check='+Date.now(),{cache:'no-store'})).text();
+    const m=t.match(/APP_VER='([^']+)'/);
+    if(m&&m[1]!==APP_VER){newVer=m[1];$('#upd').hidden=false}
+  }catch(e){}
+}
+$('#verT').textContent=APP_VER;
+$('#verGo').onclick=()=>fresh();
+$('#updB').onclick=()=>fresh(newVer);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkVer()});
 render();
+checkVer();
 if(conn.url)pull();else if(!st.jobs.length){view='set';render()}
 }
 </script>
