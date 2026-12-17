@@ -177,6 +177,15 @@ textarea{width:100%;min-height:80px;background:var(--bg);border:1px solid var(--
     <p class="note"><a id="cSheet" href="#" target="_blank" rel="noopener" hidden style="color:var(--acc);font-weight:700">スプレッドシートを開く</a></p>
   </div>
   <div class="fm">
+    <h3>カレンダーに追加</h3>
+    <p class="note" id="calNote">Apps Scriptに接続すると使えます。</p>
+    <div id="calBox" hidden>
+      <p class="note">iPhoneのカレンダーに「バイト（給料計算）」というカレンダーが追加されて、このアプリのシフトが自動で表示されます。シフトを追加・変更すると、カレンダーにもしばらくして反映されます。</p>
+      <div class="bs"><a class="btn p" id="calGo" href="#" style="display:inline-flex;align-items:center;text-decoration:none">iPhoneのカレンダーに追加</a><button class="btn" id="calCopy">URLをコピー</button></div>
+      <p class="note" id="calMsg"></p>
+    </div>
+  </div>
+  <div class="fm">
     <h3>目標と扶養ライン</h3>
     <label for="target">月の目標額（円）</label>
     <input id="target" type="number" inputmode="numeric" min="0" placeholder="例 80000">
@@ -395,7 +404,7 @@ dialog{border-radius:28px 28px 0 0}
 <script>
 {
 const KEY='baito-kyuryo-v1';
-const APP_VER='2026-12-15a';
+const APP_VER='2026-12-17a';
 const DEF_URL='https://script.google.com/macros/s/AKfycbyENRLM6UQVTqezQZQQJe_Awjr9GrLOrBAZELJfsA2-lBzpykK2YkbNSltV1D21D2CO/exec';
 const COLORS=['#ff6b4a','#f5a623','#2bb673','#2d9cdb','#9b51e0','#e5484d','#5f6b7a'];
 const $=s=>document.querySelector(s);
@@ -650,6 +659,9 @@ function renderSet(){
   if(document.activeElement!==$('#cUrl'))$('#cUrl').value=conn.url||DEF_URL;
   if(document.activeElement!==$('#cTok'))$('#cTok').value=conn.token;
   $('#cMsg').textContent=conn.url?'接続中':'まだ接続していません。データはこの端末にだけ保存されています。';
+  const icsUrl=conn.url?conn.url+(conn.url.includes('?')?'&':'?')+'token='+encodeURIComponent(conn.token)+'&ics=1':'';
+  $('#calBox').hidden=!icsUrl;$('#calNote').hidden=!!icsUrl;
+  if(icsUrl){$('#calGo').href=icsUrl.replace(/^https:/,'webcal:');$('#calCopy').dataset.u=icsUrl}
   $('#cSheet').hidden=!sheetUrl;if(sheetUrl)$('#cSheet').href=sheetUrl;
 }
 $('#cGo').onclick=async()=>{
@@ -660,6 +672,7 @@ $('#cGo').onclick=async()=>{
   if(!ok){conn={url:'',token:'',upd:''};lsSet(CONN,conn)}
   renderSet();if(ok)$('#cMsg').textContent='接続できました';
 };
+$('#calCopy').onclick=async()=>{const u=$('#calCopy').dataset.u||'';try{await navigator.clipboard.writeText(u);$('#calMsg').textContent='コピーしました。Googleカレンダーなどでは「URLで追加」に貼り付けてください。'}catch(e){$('#calMsg').textContent=u}};
 $('#cOff').onclick=()=>{conn={url:'',token:'',upd:''};lsSet(CONN,conn);sheetUrl='';status('');renderSet()};
 
 function render(){
